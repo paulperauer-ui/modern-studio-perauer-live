@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://modernstudioperauer.at/sitemap.xml
+Sitemap: https://www.modernstudioperauer.at/sitemap.xml

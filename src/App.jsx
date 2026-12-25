@@ -1,6 +1,6 @@
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { motion } from "framer-motion";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { updateMetadata } from "./metadata.js";
 import {
   MapPin,
   Mail,
@@ -21,7 +21,6 @@ import {
   UtensilsCrossed,
   BedDouble,
   ShowerHead,
-  Star,
   WashingMachine,
   Monitor,
   KeyRound,
@@ -32,6 +31,7 @@ import {
   Waves,
   MountainSnow,
   MessageCircle,
+  Menu,
   X,
 } from "lucide-react";
 
@@ -108,82 +108,84 @@ const galleryData = {
   ],
 };
 
-function Lightbox({ images, index, onClose, onPrev, onNext }) {
-  const touchStart = useRef(null);
-
-  useEffect(() => {
-    if (index === null) return;
-    const original = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    const onKey = (e) => {
-      if (e.key === "Escape") onClose();
-      if (e.key === "ArrowLeft") onPrev();
-      if (e.key === "ArrowRight") onNext();
-    };
-
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.body.style.overflow = original;
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [index, onClose, onPrev, onNext]);
-
-  if (index === null || !images[index]) return null;
-
-  const image = images[index];
-
+function StudioPhoto({ image, mode = "grid", sizes }) {
+  const full = mode === "full";
+  const hero = mode === "hero";
+  const widths = full || hero ? [640, 1280, 1920] : [640, 1280];
+  const base = image.src.replace(/\.jpg$/, "");
   return (
-    <div className="lightbox-backdrop" onClick={onClose}>
-      <button type="button" className="lightbox-close" onClick={onClose} aria-label="Close image">
+    <picture className={"photo-" + mode}>
+      <source type="image/webp" sizes={sizes}
+        srcSet={widths.map(w => base + "-" + w + ".webp " + w + "w").join(", ")} />
+      <img className={full ? "lightbox-image" : hero ? "hero-image" : undefined}
+        src={image.src} alt={image.alt} decoding="async" loading={mode === "grid" ? "lazy" : "eager"}
+        fetchpriority={hero ? "high" : "auto"} />
+    </picture>
+  );
+}
+
+function Lightbox({ images, index, lang, onClose, onPrev, onNext }) {
+  const dialog = useRef(null);
+  const touchStart = useRef(null);
+  const open = index !== null;
+  const de = lang === "de";
+  useEffect(() => {
+    if (!open) return;
+    const element = dialog.current;
+    const trigger = document.activeElement;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    element.showModal();
+    const surface = element.querySelector(".lightbox-inner");
+    // Prevent a one-finger swipe from starting a fling that swallows the next tap.
+    function handleMove(event) {
+      if (touchStart.current && event.cancelable && event.touches.length === 1) event.preventDefault();
+    }
+    surface.addEventListener("touchmove", handleMove, { passive: false });
+    return () => {
+      surface.removeEventListener("touchmove", handleMove);
+      touchStart.current = null;
+      element.close();
+      document.body.style.overflow = previous;
+      trigger?.focus({ preventScroll: true });
+    };
+  }, [open]);
+
+  if (!open) return null;
+  return (
+    <dialog ref={dialog} className="lightbox-backdrop" aria-label={de ? "Fotogalerie" : "Photo gallery"}
+      onCancel={e => { e.preventDefault(); onClose(); }}
+      onClick={e => { if (e.target === e.currentTarget) onClose(); }}
+      onKeyDown={e => {
+        if (e.key === "ArrowLeft") onPrev();
+        if (e.key === "ArrowRight") onNext();
+      }}>
+      <button type="button" className="lightbox-close" onClick={onClose} aria-label={de ? "Bild schließen" : "Close image"}>
         <X size={22} />
       </button>
-
-      <button
-        type="button"
-        className="lightbox-arrow lightbox-arrow-left"
-        onClick={(e) => {
-          e.stopPropagation();
-          onPrev();
-        }}
-        aria-label="Previous image"
-      >
+      <button type="button" className="lightbox-arrow lightbox-arrow-left" onClick={onPrev} aria-label={de ? "Vorheriges Bild" : "Previous image"}>
         <ChevronLeft size={24} />
       </button>
-
-      <button
-        type="button"
-        className="lightbox-arrow lightbox-arrow-right"
-        onClick={(e) => {
-          e.stopPropagation();
-          onNext();
-        }}
-        aria-label="Next image"
-      >
+      <button type="button" className="lightbox-arrow lightbox-arrow-right" onClick={onNext} aria-label={de ? "Nächstes Bild" : "Next image"}>
         <ChevronRightIcon size={24} />
       </button>
-
-      <div className="lightbox-topbar" onClick={(e) => e.stopPropagation()}>
-        <div className="lightbox-counter">{index + 1} / {images.length}</div>
+      <div className="lightbox-topbar">
+        <div className="lightbox-counter" aria-live="polite">{index + 1} / {images.length}</div>
       </div>
-
-      <div
-        className="lightbox-inner"
-        onClick={(e) => e.stopPropagation()}
-        onTouchStart={(e) => {
-          touchStart.current = e.changedTouches[0].clientX;
-        }}
-        onTouchEnd={(e) => {
-          if (touchStart.current == null) return;
-          const diff = e.changedTouches[0].clientX - touchStart.current;
-          if (diff > 45) onPrev();
-          if (diff < -45) onNext();
+      <div className="lightbox-inner"
+        onTouchStart={e => { touchStart.current = e.touches.length === 1 && (window.visualViewport?.scale ?? 1) <= 1 ? e.touches[0] : null; }}
+        onTouchCancel={() => { touchStart.current = null; }}
+        onTouchEnd={e => {
+          const start = touchStart.current;
           touchStart.current = null;
-        }}
-      >
-        <img className="lightbox-image" src={image.src} alt={image.alt} decoding="async" />
+          if (!start || e.touches.length) return;
+          const dx = e.changedTouches[0].clientX - start.clientX;
+          const dy = e.changedTouches[0].clientY - start.clientY;
+          if (Math.abs(dx) > 45 && Math.abs(dx) > 1.5 * Math.abs(dy)) (dx > 0 ? onPrev : onNext)();
+        }}>
+        <StudioPhoto image={images[index]} mode="full" sizes="96vw" />
       </div>
-    </div>
+    </dialog>
   );
 }
 
@@ -208,9 +210,11 @@ function Gallery({ lang, onOpen }) {
                   className="gallery-item gallery-button"
                   onClick={() => onOpen(startIndex + idx)}
                   title={lang === "de" ? "Bild groß öffnen" : "Open image large"}
-                  aria-label={lang === "de" ? "Bild groß öffnen" : "Open image large"}
+                  aria-label={img.alt + (lang === "de" ? " – Vollbild öffnen" : " – Open full screen")}
                 >
-                  <img src={img.src} alt={img.alt} loading="lazy" decoding="async" />
+                  <StudioPhoto image={img} sizes={group.images.length === 2
+                    ? "(max-width: 980px) 96vw, 560px"
+                    : "(max-width: 980px) 96vw, (max-width: 1100px) 48vw, 370px"} />
                   <div className="gallery-overlay">
                     {lang === "de" ? "Vollbild öffnen" : "Open fullscreen"}
                   </div>
@@ -257,53 +261,66 @@ function dateKey(date) {
   return `${y}-${m}-${d}`;
 }
 
+// The booking feeds do not specify a guaranteed end of coverage.
+const previewMonths = 12;
+const viennaDay = () => new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Europe/Vienna", year: "numeric", month: "2-digit", day: "2-digit",
+}).format(new Date());
+
 function AvailabilityCalendar({ lang }) {
-  const [data, setData] = useState({ unavailableDates: [], available: null, partial: false });
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState(null);
+  const [todayKey, setTodayKey] = useState(viennaDay);
   const [monthOffset, setMonthOffset] = useState(0);
+  const loading = data === null;
+  const reliable = data?.available === true && !data.partial;
 
   useEffect(() => {
     let active = true;
-
-    const loadAvailability = async () => {
+    let controller;
+    let lastCheck = 0;
+    async function refresh() {
+      if (controller || document.hidden) return;
+      controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 12000);
+      setTodayKey(viennaDay());
       try {
-        const res = await fetch(`/api/availability?ts=${Date.now()}`, { cache: "no-store" });
-        const json = await res.json();
-        if (!active) return;
-        setData({
-          ...json,
-          available: res.ok && json.available !== false,
-          partial: Boolean(json.partial),
+        const response = await fetch("/api/availability", { signal: controller.signal });
+        const json = await response.json();
+        if (active) setData({
+          available: response.ok && json.available === true && Array.isArray(json.unavailableDates),
+          unavailableDates: Array.isArray(json.unavailableDates) ? json.unavailableDates : [],
+          partial: json.partial === true,
         });
-      } catch (error) {
-        if (!active) return;
-        setData({ unavailableDates: [], available: false, partial: false });
+      } catch {
+        if (active) setData({ available: false, unavailableDates: [] });
       } finally {
-        if (active) setLoading(false);
+        clearTimeout(timeout);
+        lastCheck = Date.now();
+        controller = null;
+      }
+    }
+    const tick = () => {
+      if (!document.hidden) {
+        setTodayKey(viennaDay());
+        if (Date.now() - lastCheck >= 300000) refresh();
       }
     };
-
-    loadAvailability();
-    const interval = window.setInterval(loadAvailability, 5 * 60 * 1000);
+    const start = setTimeout(refresh, 0);
+    const interval = setInterval(tick, 30000);
+    document.addEventListener("visibilitychange", tick);
     return () => {
       active = false;
-      window.clearInterval(interval);
+      clearTimeout(start);
+      clearInterval(interval);
+      controller?.abort();
+      document.removeEventListener("visibilitychange", tick);
     };
   }, []);
 
-  const unavailable = useMemo(() => new Set(data.unavailableDates || []), [data.unavailableDates]);
-  const months = useMemo(() => {
-    const base = new Date();
-    return [0, 1].map((offset) => new Date(base.getFullYear(), base.getMonth() + monthOffset + offset, 1));
-  }, [monthOffset]);
-
-  const today = useMemo(() => {
-    const d = new Date();
-    d.setHours(0, 0, 0, 0);
-    return d;
-  }, []);
-
-  const reliable = data.available !== false && !data.partial;
+  const unavailable = useMemo(() => new Set(data?.unavailableDates || []), [data]);
+  const [year, month] = todayKey.split("-").map(Number);
+  const months = [0, 1].map(offset => new Date(year, month - 1 + monthOffset + offset, 1));
+  const lastOffset = previewMonths - months.length;
   const whatsappInquiry = lang === "de"
     ? "https://wa.me/436707019210?text=Hallo%20Paul%2C%20ich%20interessiere%20mich%20f%C3%BCr%20das%20Modern%20Studio%20Perauer.%20Ich%20w%C3%BCrde%20gern%20einen%20Zeitraum%20anfragen."
     : "https://wa.me/436707019210?text=Hi%20Paul%2C%20I%27m%20interested%20in%20Modern%20Studio%20Perauer%20and%20would%20like%20to%20ask%20about%20some%20dates.";
@@ -324,7 +341,7 @@ function AvailabilityCalendar({ lang }) {
       </div>
 
       {!loading && !reliable ? (
-        <div className="availability-status-message availability-status-error">
+        <div role="status" className="availability-status-message availability-status-error">
           {data.partial
             ? (lang === "de"
                 ? "Die Verfügbarkeit kann gerade nicht zuverlässig angezeigt werden, weil nicht alle Kalenderquellen erreichbar sind. Bitte den gewünschten Zeitraum direkt per E-Mail, Telefon oder WhatsApp anfragen."
@@ -348,7 +365,7 @@ function AvailabilityCalendar({ lang }) {
             <ChevronLeft size={16} />
             {lang === "de" ? "frühere Monate" : "earlier months"}
           </button>
-          <button type="button" className="calendar-nav-btn" onClick={() => setMonthOffset((v) => v + 1)}>
+          <button type="button" className="calendar-nav-btn" disabled={monthOffset >= lastOffset} onClick={() => setMonthOffset(v => Math.min(v + 1, lastOffset))}>
             {lang === "de" ? "spätere Monate" : "later months"}
             <ChevronRightIcon size={16} />
           </button>
@@ -356,7 +373,7 @@ function AvailabilityCalendar({ lang }) {
       ) : null}
 
       {loading ? (
-        <div className="availability-loading">
+        <div role="status" className="availability-loading">
           {lang === "de" ? "Kalender wird geladen ..." : "Loading calendar ..."}
         </div>
       ) : reliable ? (
@@ -365,21 +382,24 @@ function AvailabilityCalendar({ lang }) {
             const days = getMonthGrid(monthDate);
             return (
               <div className="calendar-card" key={monthDate.toISOString()}>
-                <div className="calendar-title">{formatMonth(monthDate, lang)}</div>
+                <div className="calendar-title" aria-live="polite">{formatMonth(monthDate, lang)}</div>
                 <div className="calendar-weekdays">
                   {weekdayLabels(lang).map((day) => <div key={day}>{day}</div>)}
                 </div>
                 <div className="calendar-days">
                   {days.map((day) => {
                     const inMonth = day.getMonth() === monthDate.getMonth();
-                    const isUnavailable = unavailable.has(dateKey(day));
-                    const normalized = new Date(day);
-                    normalized.setHours(0, 0, 0, 0);
-                    const isPast = inMonth && normalized < today;
-                    const isToday = inMonth && normalized.getTime() === today.getTime();
+                    const key = dateKey(day);
+                    const isUnavailable = unavailable.has(key);
+                    const isPast = inMonth && key < todayKey;
+                    const isToday = key === todayKey;
+                    const state = lang === "de"
+                      ? (isPast ? "vergangen" : isUnavailable ? "belegt" : "frei")
+                      : (isPast ? "past" : isUnavailable ? "booked" : "available");
                     return (
                       <div
-                        key={dateKey(day)}
+                        key={key}
+                        aria-hidden={!inMonth} aria-current={isToday && inMonth ? "date" : undefined}
                         className={[
                           "calendar-day",
                           inMonth ? "" : "outside",
@@ -388,7 +408,7 @@ function AvailabilityCalendar({ lang }) {
                           isToday ? "today" : "",
                         ].join(" ").trim()}
                       >
-                        {day.getDate()}
+                        {day.getDate()}<span className="sr-only"> {state}</span>
                       </div>
                     );
                   })}
@@ -407,7 +427,7 @@ function AvailabilityCalendar({ lang }) {
 
       <div className="direct-inquiry-card">
         <div className="direct-inquiry-title">
-          {lang === "de" ? "Freien Zeitraum gefunden?" : "Found dates that work for you?"}
+          {reliable ? (lang === "de" ? "Freien Zeitraum gefunden?" : "Found dates that work for you?") : (lang === "de" ? "Wunschzeitraum anfragen" : "Ask about your dates")}
         </div>
         <p className="direct-inquiry-copy">
           {lang === "de"
@@ -427,8 +447,56 @@ function AvailabilityCalendar({ lang }) {
   );
 }
 
-export default function App() {
-  const [lang, setLang] = useState("de");
+const languageKey = "modern-studio-language";
+
+export default function App({ initialLang = "de" }) {
+  const [lang, setLang] = useState(initialLang);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuToggle = useRef(null);
+  const header = useRef(null);
+
+  function changeLanguage(next, remember = true) {
+    setLang(next);
+    setMenuOpen(false);
+    if (remember) {
+      try { localStorage.setItem(languageKey, next); } catch { /* Optional preference */ }
+    }
+    const url = new URL(window.location.href);
+    url.pathname = next === "en" ? "/en/" : "/";
+    window.history.replaceState(null, "", url);
+    updateMetadata(document, next);
+  }
+
+  useEffect(() => {
+    try {
+      if (initialLang === "de" && localStorage.getItem(languageKey) === "en") changeLanguage("en", false);
+    } catch { /* The site also works with storage disabled. */ }
+  }, [initialLang]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function outside(e) {
+      if (!header.current?.contains(e.target)) setMenuOpen(false);
+    }
+    function escape(e) {
+      if (e.key === "Escape") {
+        setMenuOpen(false);
+        menuToggle.current?.focus();
+      }
+    }
+    const desktop = window.matchMedia("(min-width: 1081px)");
+    const close = () => setMenuOpen(false);
+    desktop.addEventListener("change", close);
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      desktop.removeEventListener("change", close);
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [menuOpen]);
   const [lightboxIndex, setLightboxIndex] = useState(null);
 
   const t = useMemo(() => ({
@@ -440,7 +508,7 @@ export default function App() {
         subtitle: "Frisch renoviertes Studio für 2 Personen – modern, gemütlich und hochwertig ausgestattet. Ideal für Paare, Kletterer, Wanderer, Skifahrer und aktive Gäste, die eine stilvolle und unkomplizierte Unterkunft suchen.",
         primaryCta: "Jetzt anfragen",
         secondaryCta: "Fotos ansehen",
-        highlights: ["ab 65 € / Nacht", "Clever geplante 22 m²", "5 Gehminuten ins Zentrum", "starke Lage für Aktivurlaub", "Gratis Parkplatz", "Self Check-in jederzeit"],
+        highlights: ["ab 65 € / Nacht", "Clever geplante 22 m²", "5 Gehminuten ins Zentrum", "starke Lage für Aktivurlaub", "Gratis Parkplatz", "Self Check-in ab 15 Uhr"],
         overlayTitle: "Modern wohnen, entspannt ankommen",
         overlayCopy: "Frisch renoviertes Studio mit Einbauküche, Rain Shower und Stadtzentrum in wenigen Minuten.",
       },
@@ -519,7 +587,7 @@ export default function App() {
         subtitle: "Freshly renovated studio for 2 guests – modern, cosy and thoughtfully equipped. Perfect for couples, climbers, hikers, skiers and active travellers looking for a stylish and uncomplicated stay.",
         primaryCta: "Send inquiry",
         secondaryCta: "View gallery",
-        highlights: ["from €65 / night", "Smartly designed 22 m²", "5 minutes to town centre", "great base for active stays", "free parking", "self check-in anytime"],
+        highlights: ["from €65 / night", "Smartly designed 22 m²", "5 minutes to town centre", "great base for active stays", "free parking", "self check-in from 3 pm"],
         overlayTitle: "Stay modern, arrive with ease",
         overlayCopy: "Freshly renovated studio with built-in kitchen, rain shower and the town centre just minutes away.",
       },
@@ -598,10 +666,18 @@ export default function App() {
 
   return (
     <div className="site-shell">
-      <header className="topbar">
+      <header ref={header} className="topbar">
         <div className="container topbar-inner">
           <div className="brand">Modern Studio Perauer</div>
-          <nav className="nav">
+          <button ref={menuToggle} className="menu-toggle" type="button" aria-controls="site-nav"
+            aria-expanded={menuOpen}
+            aria-label={lang === "de" ? (menuOpen ? "Menü schließen" : "Menü öffnen") : (menuOpen ? "Close menu" : "Open menu")}
+            onClick={() => setMenuOpen(value => !value)}>
+            {menuOpen ? <X size={20} /> : <Menu size={20} />}
+          </button>
+          <nav id="site-nav" className={menuOpen ? "nav is-open" : "nav"}
+            aria-label={lang === "de" ? "Hauptnavigation" : "Main navigation"}
+            onClick={() => setMenuOpen(false)}>
             <a href="#studio">{c.nav.stay}</a>
             <a href="#gallery">{c.nav.gallery}</a>
             <a href="#features">{c.nav.features}</a>
@@ -611,7 +687,7 @@ export default function App() {
             <a href="#contact">{c.nav.contact}</a>
             <a href="#legal">{c.nav.legal}</a>
           </nav>
-          <button className="lang-toggle" type="button" onClick={() => setLang(lang === "de" ? "en" : "de")}>
+          <button className="lang-toggle" type="button" lang={lang === "de" ? "en" : "de"} aria-label={lang === "de" ? "Switch to English" : "Auf Deutsch wechseln"} onClick={() => changeLanguage(lang === "de" ? "en" : "de")}>
             <Globe size={16} />
             <span>{lang === "de" ? "EN" : "DE"}</span>
           </button>
@@ -620,7 +696,7 @@ export default function App() {
 
       <main>
         <section className="hero container">
-          <motion.div initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
+          <div className="hero-intro">
             <div className="badge"><Sparkles size={16} /> {c.hero.badge}</div>
             <h1>{c.hero.title}</h1>
             <p className="hero-copy">{c.hero.subtitle}</p>
@@ -631,16 +707,16 @@ export default function App() {
             <div className="highlight-grid">
               {c.hero.highlights.map((item) => <div className="highlight" key={item}>{item}</div>)}
             </div>
-          </motion.div>
+          </div>
 
-          <motion.div className="hero-image-wrap" initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.6 }}>
-            <img className="hero-image" src="/images/hero-bed.jpg" alt="Modern Studio Perauer" loading="eager" fetchPriority="high" decoding="async" />
+          <div className="hero-image-wrap">
+            <StudioPhoto mode="hero" image={allImages[0]} sizes="(max-width: 640px) 640px, (max-width: 1180px) 96vw, 880px" />
             <div className="hero-overlay-card">
               <div className="overlay-kicker">Modern Studio Perauer</div>
               <div className="overlay-title">{c.hero.overlayTitle}</div>
               <div className="overlay-copy">{c.hero.overlayCopy}</div>
             </div>
-          </motion.div>
+          </div>
         </section>
 
         <section id="studio" className="container section">
@@ -747,7 +823,7 @@ export default function App() {
             <Card className="location-card map-card">
               <div className="map-frame-wrap">
                 <iframe
-                  title="Modern Studio Perauer map"
+                  title={lang === "de" ? "Lage von Modern Studio Perauer" : "Modern Studio Perauer map"}
                   src="https://www.google.com/maps?q=Waschanger%2033,%209853%20Gm%C3%BCnd%20in%20K%C3%A4rnten,%20Austria&output=embed"
                   loading="lazy"
                   referrerPolicy="no-referrer-when-downgrade"
@@ -866,6 +942,7 @@ export default function App() {
       </main>
 
       <Lightbox
+        lang={lang}
         images={allImages}
         index={lightboxIndex}
         onClose={() => setLightboxIndex(null)}
