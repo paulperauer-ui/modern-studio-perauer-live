@@ -3,11 +3,11 @@ export default async function handler(req, res) {
   const calendars = [
     {
       name: "airbnb",
-      url: "https://www.airbnb.at/calendar/ical/715928217720024482.ics?t=14c797c229c4495db948d6aab4a9ecb8",
+      url: process.env.AIRBNB_ICAL_URL,
     },
     {
       name: "booking",
-      url: "https://ical.booking.com/v1/export?t=0af3f3d2-1a58-462a-8e7a-a08dc827c412",
+      url: process.env.BOOKING_ICAL_URL,
     },
   ];
 
@@ -15,6 +15,9 @@ export default async function handler(req, res) {
     const results = await Promise.all(
       calendars.map(async (calendar) => {
         try {
+          if (!calendar.url) {
+            return { name: calendar.name, ok: false, dates: [] };
+          }
           const response = await fetch(calendar.url, {
             cache: "no-store",
             headers: {
@@ -29,6 +32,9 @@ export default async function handler(req, res) {
           }
 
           const icsText = await response.text();
+          if (!/^\s*BEGIN:VCALENDAR\s*$/m.test(icsText) || !/^\s*END:VCALENDAR\s*$/m.test(icsText)) {
+            return { name: calendar.name, ok: false, dates: [] };
+          }
           return {
             name: calendar.name,
             ok: true,
